@@ -5293,6 +5293,7 @@ def _construct_responses_api_input(
                 input_.append(function_call_output)
         elif msg["role"] == "assistant":
             if isinstance(msg.get("content"), list):
+                turn_start = len(input_)
                 for block in msg["content"]:
                     if isinstance(block, dict) and (block_type := block.get("type")):
                         # Aggregate content blocks for a single message
@@ -5304,6 +5305,18 @@ def _construct_responses_api_input(
                                 text = block.get("text")
                                 if text is None:
                                     # Skip blocks without text content
+                                    continue
+                                # On stateless replay, an empty stream tail can
+                                # separate a function call from its tool output.
+                                if (
+                                    store is False
+                                    and text == ""
+                                    and phase is None
+                                    and not block.get("annotations")
+                                    and block is msg["content"][-1]
+                                    and len(input_) > turn_start
+                                    and input_[-1].get("type") == "function_call"
+                                ):
                                     continue
                                 new_block = {
                                     "type": "output_text",

@@ -3416,6 +3416,59 @@ def test__construct_responses_api_input_store_false_keeps_full_tool_call_items()
     ]
 
 
+def test_stateless_tool_replay_skips_empty_stream_tail() -> None:
+    """An empty text tail must not split a function call from its output."""
+    call = {
+        "type": "function_call",
+        "name": "lookup",
+        "arguments": "{}",
+        "call_id": "c",
+    }
+    tail = {"type": "text", "text": "", "id": "msg_tail", "index": 1}
+    reply = AIMessage(
+        content=[{**call, "index": 0}, tail],
+        tool_calls=[{"name": "lookup", "args": {}, "id": "c"}],
+    )
+    messages = [reply, ToolMessage(content="done", tool_call_id="c")]
+
+    assert _construct_responses_api_input(messages, store=False) == [
+        call,
+        {"type": "function_call_output", "call_id": "c", "output": "done"},
+    ]
+    assert reply.content[-1] == tail
+    assert _construct_responses_api_input(messages, store=True)[1]["id"] == "msg_tail"
+
+
+def test_stateless_tool_replay_preserves_other_text() -> None:
+    """Preserve visible text, annotations, phases and separate empty turns."""
+    call = {
+        "type": "function_call",
+        "name": "lookup",
+        "arguments": "{}",
+        "call_id": "c",
+    }
+    empty = {"type": "text", "text": ""}
+    for tail in (
+        {"type": "text", "text": "ok"},
+        {**empty, "phase": "commentary"},
+        {
+            **empty,
+            "annotations": [{"type": "url_citation", "url": "https://example.org"}],
+        },
+    ):
+        result = _construct_responses_api_input(
+            [AIMessage(content=[call, tail])], store=False
+        )
+        assert result[1]["content"][0]["text"] == tail["text"]
+        assert result[1].get("phase") == tail.get("phase")
+        assert result[1]["content"][0]["annotations"] == tail.get("annotations", [])
+
+    result = _construct_responses_api_input(
+        [AIMessage(content=[call]), AIMessage(content=[empty])], store=False
+    )
+    assert result[1]["content"][0]["text"] == ""
+
+
 def test__construct_responses_api_input_ai_message_with_tool_calls() -> None:
     """Test that AI messages with tool calls are properly converted."""
     tool_calls = [
